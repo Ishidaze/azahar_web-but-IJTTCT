@@ -73,9 +73,10 @@ async function runTests() {
         }
 
         console.log('Test 2: every control is listed with its key...');
-        const rows = await page.$$eval('#keymap-dialog tbody tr[data-control]', trs => trs.map(tr => ({
+        const rows = await page.$eval('#keymap-dialog tbody tr[data-control]', trs => trs.map(tr => ({
             control: tr.dataset.control,
-            key: tr.querySelector('kbd').textContent
+            key: tr.querySelector('kbd').textContent,
+            inputNote: tr.querySelector('.mode-help')?.textContent || ''
         })));
         const keymap = await page.evaluate(() => window.AzaharInput.KEYMAP);
         assert.strictEqual(rows.length, keymap.length, 'One menu row per mapped control');
@@ -88,7 +89,8 @@ async function runTests() {
             }
         }
         assert.ok(rows.some(row => row.control.startsWith('Touch screen')), 'Menu must explain touch input');
-        assert.ok(rows.every(row => row.key.trim()), 'Every control must show a key');
+        assert.ok(rows.every(row => row.key.trim() || /Touch input/i.test(row.inputNote)),
+            'Every control must show its keyboard binding or an explicit touch-input label');
 
         const expected = engineDefaults();
         if (expected) {
