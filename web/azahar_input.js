@@ -160,7 +160,7 @@
     }
 
     function setBinding(id, code) {
-        if (!validCode(code) || !KEYMAP.some(e => controlId(e) === id)) return false;
+        if (!validCode(code) || !KEYMAP.some(e => e.code && controlId(e) === id)) return false;
         const bindings = selectedProfile === 'game' && currentProgramId
             ? (keybindState.games[currentProgramId] ||= {}) : keybindState.global;
         bindings[id] = code;
@@ -414,15 +414,22 @@
             const kbd = document.createElement('kbd');
             kbd.className = 'keymap-binding';
             kbd.textContent = codeLabel(effectiveCode(entry));
-            const change = document.createElement('button');
-            change.type = 'button';
-            change.className = 'btn btn-secondary btn-sm keymap-change';
-            change.textContent = 'Change';
-            change.addEventListener('click', () => {
-                captureControl = controlId(entry);
-                renderKeymapBindings();
-            });
-            key.append(kbd, change);
+            if (entry.code) {
+                const change = document.createElement('button');
+                change.type = 'button';
+                change.className = 'btn btn-secondary btn-sm keymap-change';
+                change.textContent = 'Change';
+                change.addEventListener('click', () => {
+                    captureControl = controlId(entry);
+                    renderKeymapBindings();
+                });
+                key.append(kbd, change);
+            } else {
+                const unavailable = document.createElement('span');
+                unavailable.className = 'mode-help';
+                unavailable.textContent = 'Touch input';
+                key.append(kbd, unavailable);
+            }
             const pad = document.createElement('td');
             pad.className = 'keymap-pad';
             pad.textContent = entry.padLabel || '—';
