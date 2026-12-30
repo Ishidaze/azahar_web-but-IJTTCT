@@ -130,6 +130,9 @@ async function runTests() {
         assert.match(await page.$eval('#btn-keymap + .gamepad-status', el => el.textContent), /No gamepad connected/);
 
         console.log('Test 5b: custom keyboard bindings capture, dispatch, and persist...');
+        // Test 4 closes the dialog; reopen it before interacting with row controls.
+        await page.click('#btn-keymap');
+        await page.waitForFunction(() => document.getElementById('keymap-dialog')?.open);
         await page.click('#keymap-dialog tr[data-control="Face buttons:A"] .keymap-change');
         await page.keyboard.press('KeyV');
         assert.strictEqual(await page.evaluate(() => window.AzaharInput.getBinding('Face buttons:A')), 'KeyV',
