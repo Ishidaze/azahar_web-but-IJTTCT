@@ -73,7 +73,7 @@ async function runTests() {
         }
 
         console.log('Test 2: every control is listed with its key...');
-        const rows = await page.$eval('#keymap-dialog tbody tr[data-control]', trs => trs.map(tr => ({
+        const rows = await page.$$eval('#keymap-dialog tbody tr[data-control]', trs => trs.map(tr => ({
             control: tr.dataset.control,
             key: tr.querySelector('kbd').textContent,
             inputNote: tr.querySelector('.mode-help')?.textContent || ''
