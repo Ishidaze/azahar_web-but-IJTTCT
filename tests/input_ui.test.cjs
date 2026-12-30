@@ -127,6 +127,47 @@ async function runTests() {
         assert.match(padLabels['Shoulders:ZR'], /Right trigger/);
         assert.match(await page.$eval('#btn-keymap + .gamepad-status', el => el.textContent), /No gamepad connected/);
 
+        console.log('Test 5b: custom keyboard bindings capture, dispatch, and persist...');
+        await page.click('#keymap-dialog tr[data-control="Face buttons:A"] .keymap-change');
+        await page.keyboard.press('KeyV');
+        assert.strictEqual(await page.evaluate(() => window.AzaharInput.getBinding('Face buttons:A')), 'KeyV',
+            'Capture must assign the newly pressed physical key');
+        await page.click('#keymap-dialog .keymap-close');
+        await page.evaluate(() => {
+            window.__remapLog = [];
+            const record = event => window.__remapLog.push({ type: event.type, code: event.code });
+            window.addEventListener('keydown', record);
+            window.addEventListener('keyup', record);
+        });
+        await page.keyboard.press('KeyV');
+        const remapLog = await page.evaluate(() => window.__remapLog);
+        assert.ok(remapLog.some(event => event.type === 'keydown' && event.code === 'KeyA'),
+            'A remapped physical key must reach the core as the native control scancode');
+        assert.ok(!remapLog.some(event => event.code === 'KeyV'),
+            'The physical remapped key must not leak to the core');
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await page.waitForFunction(() => window.AzaharInput);
+        assert.strictEqual(await page.evaluate(() => window.AzaharInput.getBinding('Face buttons:A')), 'KeyV',
+            'Global key bindings must persist across reloads');
+        await page.evaluate(() => window.AzaharInput.resetBindings());
+        await page.click('#btn-keymap');
+        await page.waitForFunction(() => document.getElementById('keymap-dialog')?.open);
+
+        console.log('Test 5c: per-game profile stores an override independently...');
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('azahar-title-changed', {
+            detail: { programId: '000400000FF40A00' }
+        })));
+        await page.click('#keymap-profile');
+        await page.click('#keymap-dialog tr[data-control="Face buttons:A"] .keymap-change');
+        await page.keyboard.press('KeyV');
+        assert.strictEqual(await page.evaluate(() => window.AzaharInput.getBinding('Face buttons:A')), 'KeyV',
+            'Per-game profile must expose its own override');
+        await page.evaluate(() => {
+            window.AzaharInput.resetBindings();
+            window.dispatchEvent(new CustomEvent('azahar-title-changed', { detail: { programId: '' } }));
+        });
+        await page.click('#keymap-dialog .keymap-close');
+
         console.log('Test 6: gamepad input reaches the game as key events...');
         await page.evaluate(() => {
             const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));
