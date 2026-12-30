@@ -81,6 +81,219 @@
     const sourceCodes = new Map();
     let lastPadCount = -1;
 
+    // User keyboard bindings are stored separately from the native SDL defaults.
+    // The emulator continues to receive the default scancodes; only physical
+    // keyboard input is translated, so Gamepad and touch input remain stable.
+    const KEYBIND_STORAGE = 'azahar-keybindings-v1';
+    const keybindState = { global: {}, games: {} };
+    let currentProgramId = '';
+    let selectedProfile = 'global';
+    let captureControl = null;
+    let captureNotice = '';
+    // Physical key held -> native code it pressed, so a release always matches
+    // its press even if the bindings changed in between.
+    const keyboardHeld = new Map();
+
+    function validCode(code) {
+        return typeof code === 'string' && code.length > 0 && code.length <= 32 &&
+            code !== 'Unidentified';
+    }
+
+    function loadKeybindState() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(KEYBIND_STORAGE) || 'null');
+            if (!saved || typeof saved !== 'object') return;
+            if (saved.global && typeof saved.global === 'object') {
+                for (const [control, code] of Object.entries(saved.global)) {
+                    if (KEYMAP.some(e => `${e.group}:${e.control}` === control) && validCode(code))
+                        keybindState.global[control] = code;
+                }
+            }
+            if (saved.games && typeof saved.games === 'object') {
+                for (const [id, bindings] of Object.entries(saved.games)) {
+                    if (!/^[0-9A-F]{16}$/i.test(id) || !bindings || typeof bindings !== 'object') continue;
+                    keybindState.games[id.toUpperCase()] = {};
+                    for (const [control, code] of Object.entries(bindings)) {
+                        if (KEYMAP.some(e => `${e.group}:${e.control}` === control) && validCode(code))
+                            keybindState.games[id.toUpperCase()][control] = code;
+                    }
+                }
+            }
+        } catch (_) {
+            // Ignore malformed or unavailable browser storage.
+        }
+    }
+
+    function saveKeybindState() {
+        try { localStorage.setItem(KEYBIND_STORAGE, JSON.stringify(keybindState)); }
+        catch (_) { /* Private browsing or quota restrictions: keep session settings. */ }
+    }
+
+    function controlId(entry) { return `${entry.group}:${entry.control}`; }
+
+    // Control -> physical key. Each override swaps with whichever control holds
+    // that key, so two controls can never end up on the same key (this also
+    // repairs duplicates saved by an earlier version).
+    function applyOverrides(map, overrides) {
+        for (const [id, code] of Object.entries(overrides || {})) {
+            const other = Object.keys(map).find(key => map[key] === code);
+            if (other) map[other] = map[id];
+            map[id] = code;
+        }
+        return map;
+    }
+
+    function globalMap() {
+        const defaults = {};
+        for (const entry of KEYMAP) if (entry.code) defaults[controlId(entry)] = entry.code;
+        return applyOverrides(defaults, keybindState.global);
+    }
+
+    // What the running game reads: its own overrides on top of the global ones,
+    // whichever profile the menu happens to be showing.
+    function activeMap() {
+        return applyOverrides(globalMap(), keybindState.games[currentProgramId]);
+    }
+
+    function editingGame() { return selectedProfile === 'game' && !!currentProgramId; }
+
+    function shownMap() { return editingGame() ? activeMap() : globalMap(); }
+
+    function effectiveCode(entry) {
+        return shownMap()[controlId(entry)] || '';
+    }
+
+    function releaseKeyboard() {
+        keyboardHeld.clear();
+        setSourceCodes('keyboard', []);
+    }
+
+    function codeLabel(code) {
+        const labels = { Space: 'Space', Escape: 'Esc', Backspace: 'Backspace', Tab: 'Tab',
+            Enter: 'Enter', CapsLock: 'Caps Lock', ContextMenu: 'Menu', PrintScreen: 'Print Screen',
+            ScrollLock: 'Scroll Lock', Pause: 'Pause', Insert: 'Insert', Delete: 'Delete',
+            Home: 'Home', End: 'End', PageUp: 'Page Up', PageDown: 'Page Down',
+            NumLock: 'Num Lock', NumpadAdd: 'Num +', NumpadSubtract: 'Num −',
+            NumpadMultiply: 'Num *', NumpadDivide: 'Num /', NumpadDecimal: 'Num .',
+            NumpadEnter: 'Num Enter', Backquote: '`', Minus: '-', Equal: '=',
+            BracketLeft: '[', BracketRight: ']', Backslash: '\\\\', Semicolon: ';',
+            Quote: "'", Comma: ',', Period: '.', Slash: '/' };
+        if (labels[code]) return labels[code];
+        if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+        if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+        if (/^Numpad[0-9]$/.test(code)) return `Num ${code.slice(6)}`;
+        if (/^Arrow/.test(code)) return code.slice(5);
+        return code;
+    }
+
+    function setBinding(id, code) {
+        if (!validCode(code) || !KEYMAP.some(e => e.code && controlId(e) === id)) return false;
+        const map = shownMap();
+        const other = Object.keys(map).find(key => key !== id && map[key] === code);
+        captureNotice = other
+            ? `${other.replace(':', ' / ')} now uses ${codeLabel(map[id])} (keys swapped).` : '';
+        applyOverrides(map, { [id]: code });
+        // Store only what differs from the layer below.
+        const below = editingGame() ? globalMap() : Object.fromEntries(
+            KEYMAP.filter(e => e.code).map(e => [controlId(e), e.code]));
+        const changed = Object.fromEntries(Object.entries(map).filter(([key, value]) => below[key] !== value));
+        if (editingGame()) keybindState.games[currentProgramId] = changed;
+        else keybindState.global = changed;
+        releaseKeyboard();
+        saveKeybindState();
+        renderKeymapBindings();
+        return true;
+    }
+
+    function resetBindings() {
+        if (editingGame()) delete keybindState.games[currentProgramId];
+        else keybindState.global = {};
+        captureNotice = '';
+        releaseKeyboard();
+        saveKeybindState();
+        renderKeymapBindings();
+    }
+
+    function renderKeymapBindings() {
+        if (!dialogEl) return;
+        dialogEl.querySelectorAll('[data-control]').forEach(row => {
+            const entry = KEYMAP.find(e => controlId(e) === row.dataset.control);
+            const output = row.querySelector('.keymap-binding');
+            if (entry && output) output.textContent = codeLabel(effectiveCode(entry));
+        });
+        const profile = dialogEl.querySelector('#keymap-profile');
+        if (profile) {
+            profile.textContent = selectedProfile === 'game' && currentProgramId
+                ? `This game · ${currentProgramId}` : 'Global';
+            profile.disabled = !currentProgramId;
+        }
+        const reset = dialogEl.querySelector('#keymap-reset');
+        if (reset) reset.textContent = selectedProfile === 'game' && currentProgramId
+            ? 'Reset game' : 'Reset global';
+        const status = dialogEl.querySelector('#keymap-capture-status');
+        if (status) status.textContent = captureControl
+            ? `Press a key for ${captureControl.replace(':', ' / ')} (Esc cancels)`
+            : captureNotice || 'Select Change beside a control to assign a key.';
+    }
+
+    function onPhysicalKey(event, down) {
+        // Synthetic events from gamepad/touch are already in native key space.
+        if (!event.isTrusted) return;
+        // Release first: a key pressed in the game must not stick because focus
+        // or the menu changed before it came up.
+        if (!down && keyboardHeld.has(event.code)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            keyboardHeld.delete(event.code);
+            setSourceCodes('keyboard', keyboardHeld.values());
+            return;
+        }
+        if (event.isComposing || event.defaultPrevented) return;
+        const target = event.target;
+        if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+        if (captureControl) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (down && !event.repeat) {
+                const control = captureControl;
+                if (event.code === 'Escape') { captureControl = null; captureNotice = ''; }
+                else if (validCode(event.code)) {
+                    captureControl = null;
+                    setBinding(control, event.code);
+                }
+                renderKeymapBindings();
+            }
+            return;
+        }
+        if (dialogEl?.open) {
+            // Keep menu keystrokes away from the game, but leave the browser's
+            // own handling (Enter/Space on buttons, Tab, Escape) alone.
+            event.stopImmediatePropagation();
+            return;
+        }
+        const map = activeMap();
+        const matched = KEYMAP.find(entry => entry.code && map[controlId(entry)] === event.code);
+        const oldDefault = KEYMAP.some(entry => entry.code === event.code);
+        if (!matched && !oldDefault) return;
+        // Prevent the old default key and the new physical key from both reaching SDL.
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (matched && down) {
+            keyboardHeld.set(event.code, matched.code);
+            setSourceCodes('keyboard', keyboardHeld.values());
+        }
+    }
+
+    function onTitleChanged(event) {
+        const id = String(event.detail?.programId || '').toUpperCase();
+        currentProgramId = /^[0-9A-F]{16}$/.test(id) ? id : '';
+        // Show the game's own profile when it has one.
+        selectedProfile = Object.keys(keybindState.games[currentProgramId] || {}).length ? 'game' : 'global';
+        captureNotice = '';
+        releaseKeyboard();
+        renderKeymapBindings();
+    }
+
     function entryByCode(code) {
         return KEYMAP.find(entry => entry.code === code);
     }
@@ -250,8 +463,24 @@
             control.textContent = entry.control;
             const key = document.createElement('td');
             const kbd = document.createElement('kbd');
-            kbd.textContent = entry.key;
-            key.appendChild(kbd);
+            kbd.className = 'keymap-binding';
+            kbd.textContent = codeLabel(effectiveCode(entry));
+            if (entry.code) {
+                const change = document.createElement('button');
+                change.type = 'button';
+                change.className = 'btn btn-secondary btn-sm keymap-change';
+                change.textContent = 'Change';
+                change.addEventListener('click', () => {
+                    captureControl = controlId(entry);
+                    renderKeymapBindings();
+                });
+                key.append(kbd, change);
+            } else {
+                const unavailable = document.createElement('span');
+                unavailable.className = 'mode-help';
+                unavailable.textContent = 'Touch input';
+                key.append(kbd, unavailable);
+            }
             const pad = document.createElement('td');
             pad.className = 'keymap-pad';
             pad.textContent = entry.padLabel || '—';
@@ -264,10 +493,37 @@
         note.className = 'mode-help';
         note.textContent = 'Keys are read while the page has focus. Click the game screen first if a text field is selected.';
 
-        dialog.append(header, createPadStatus(), table, note);
+        const tools = document.createElement('div');
+        tools.className = 'keymap-tools';
+        const profile = document.createElement('button');
+        profile.type = 'button';
+        profile.id = 'keymap-profile';
+        profile.className = 'btn btn-secondary btn-sm';
+        profile.addEventListener('click', () => {
+            selectedProfile = selectedProfile === 'global' ? 'game' : 'global';
+            captureNotice = '';
+            renderKeymapBindings();
+        });
+        const reset = document.createElement('button');
+        reset.type = 'button';
+        reset.id = 'keymap-reset';
+        reset.className = 'btn btn-secondary btn-sm';
+        reset.addEventListener('click', resetBindings);
+        tools.append(profile, reset);
+
+        const captureStatus = document.createElement('p');
+        captureStatus.id = 'keymap-capture-status';
+        captureStatus.className = 'mode-help';
+        dialog.append(header, createPadStatus(), tools, captureStatus, table, note);
         // Clicking the backdrop closes the menu.
         dialog.addEventListener('click', event => {
             if (event.target === dialog) dialog.close();
+        });
+        // A menu closed mid-capture must not keep swallowing game keys.
+        dialog.addEventListener('close', () => {
+            captureControl = null;
+            captureNotice = '';
+            renderKeymapBindings();
         });
         // Keep keys pressed while reading the menu away from the game.
         dialog.addEventListener('keydown', event => {
@@ -279,6 +535,8 @@
 
     function openKeymap() {
         if (!dialogEl) dialogEl = buildDialog();
+        releaseKeyboard();
+        renderKeymapBindings();
         if (!dialogEl.open) dialogEl.showModal();
     }
 
@@ -297,7 +555,20 @@
             updatePadStatus();
             if (!connectedPads().length) setSourceCodes('gamepad', []);
         });
-        window.addEventListener('blur', releaseAll);
+        window.addEventListener('keydown', event => onPhysicalKey(event, true), true);
+        window.addEventListener('keyup', event => onPhysicalKey(event, false), true);
+        // The core cancels keypress, which is what presses a button on Enter, so
+        // keep it from the core while the menu is open.
+        window.addEventListener('keypress', event => {
+            if (dialogEl?.open) event.stopImmediatePropagation();
+        }, true);
+        window.addEventListener('azahar-title-changed', onTitleChanged);
+        loadKeybindState();
+        window.addEventListener('blur', () => {
+            keyboardHeld.clear();
+            setSourceCodes('keyboard', []);
+            releaseAll();
+        });
         // Pads already connected before this page loaded report no event
         // until a button is pressed; pick up any that are already visible.
         if (connectedPads().length) startPolling();
@@ -311,7 +582,14 @@
         // Keys one pad holds under the standard mapping.
         padCodes: pad => [...readPadCodes([pad])],
         hasGamepad: () => connectedPads().length > 0,
-        getPressedCodes: () => [...pressedCodes]
+        getPressedCodes: () => [...pressedCodes],
+        getBinding: id => {
+            const entry = KEYMAP.find(e => controlId(e) === id);
+            return entry ? effectiveCode(entry) : null;
+        },
+        setBinding,
+        resetBindings,
+        getProfile: () => selectedProfile
     };
 
     if (document.readyState === 'loading') {

@@ -434,6 +434,7 @@
         if (!programId || programId === currentProgramId) return;
         log(`Now running title ${programId}${/^00040001/.test(programId) ? ' (Download Play)' : ''}.`);
         currentProgramId = programId;
+        window.dispatchEvent(new CustomEvent('azahar-title-changed', { detail: { programId } }));
         titleMayChange = false;
         applyTitleCpuMode();
         updateSaveControls();
@@ -1571,6 +1572,9 @@ void main() { frag_color = vec4(1.0); }`);
                     if (attached) log('Game audio started.');
                 });
                 currentProgramId = readCurrentProgramId();
+                window.dispatchEvent(new CustomEvent('azahar-title-changed', {
+                    detail: { programId: currentProgramId }
+                }));
                 if (!currentProgramId) {
                     log('WARNING: Could not determine the loaded title ID; browser saves are disabled.');
                     setSaveStateMessage('Could not identify this title for browser saves.', true);
