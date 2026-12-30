@@ -1572,6 +1572,9 @@ void main() { frag_color = vec4(1.0); }`);
                     if (attached) log('Game audio started.');
                 });
                 currentProgramId = readCurrentProgramId();
+                window.dispatchEvent(new CustomEvent('azahar-title-changed', {
+                    detail: { programId: currentProgramId }
+                }));
                 if (!currentProgramId) {
                     log('WARNING: Could not determine the loaded title ID; browser saves are disabled.');
                     setSaveStateMessage('Could not identify this title for browser saves.', true);
