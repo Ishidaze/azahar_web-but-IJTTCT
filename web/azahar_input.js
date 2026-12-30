@@ -199,7 +199,8 @@
     }
 
     function onPhysicalKey(event, down) {
-        if (event.isComposing || event.defaultPrevented) return;
+        // Synthetic events from gamepad/touch are already in native key space.
+        if (!event.isTrusted || event.isComposing || event.defaultPrevented) return;
         const target = event.target;
         if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
         if (captureControl) {
@@ -213,6 +214,11 @@
                 }
                 renderKeymapBindings();
             }
+            return;
+        }
+        if (dialogEl?.open) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
             return;
         }
         const matched = KEYMAP.find(entry => effectiveCode(entry) === event.code);
