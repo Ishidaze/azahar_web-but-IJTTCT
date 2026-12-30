@@ -434,6 +434,7 @@
         if (!programId || programId === currentProgramId) return;
         log(`Now running title ${programId}${/^00040001/.test(programId) ? ' (Download Play)' : ''}.`);
         currentProgramId = programId;
+        window.dispatchEvent(new CustomEvent('azahar-title-changed', { detail: { programId } }));
         titleMayChange = false;
         applyTitleCpuMode();
         updateSaveControls();
