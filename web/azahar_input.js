@@ -217,7 +217,9 @@
             return;
         }
         if (dialogEl?.open) {
-            event.preventDefault();
+            // Keep menu keystrokes away from the game, but preserve the
+            // browser's native Escape-to-close behavior for the dialog.
+            if (event.key !== 'Escape') event.preventDefault();
             event.stopImmediatePropagation();
             return;
         }
