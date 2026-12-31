@@ -1562,6 +1562,7 @@ void main() { frag_color = vec4(1.0); }`);
 
             setStatus('Choose cheats in the Cheat Menu...');
             await window.AzaharCheats?.prepare(wasmModule.FS, romPath, log);
+            await window.AzaharGameSaves?.attach(wasmModule.FS, log);
             setStatus('Opening game...');
             await yieldToBrowser();
             coreUsed = true;
