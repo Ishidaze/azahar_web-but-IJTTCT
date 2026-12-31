@@ -218,21 +218,43 @@ async function runTests() {
         await page.keyboard.press('Enter');
         await page.waitForFunction(() => !document.getElementById('keymap-dialog').open);
 
-        console.log('Test 5g: the cheat test writes the file the core reads...');
-        const writeCheat = code => page.evaluate(text => {
-            document.getElementById('cheat-enabled').checked = true;
-            document.getElementById('cheat-title-id').value = '0004000000055e00';
-            document.getElementById('cheat-code').value = text;
-            const files = {};
-            window.AzaharCheats.apply({ mkdirTree: () => {}, writeFile: (path, data) => { files[path] = data; } });
-            document.getElementById('cheat-enabled').checked = false;
-            return files;
-        }, code);
-        assert.deepStrictEqual(await writeCheat('08C6A69C 0098967F\n'), {
-            '/home/web_user/.local/share/azahar-emu/cheats/0004000000055E00.txt':
-                '[Test cheat]\n*citra_enabled\n08C6A69C 0098967F\n'
+        console.log('Test 5g: the Cheat Menu runs before boot and writes only switched-on cheats...');
+        await page.evaluate(() => {
+            // A minimal NCSD image: partition 0 at 0x4000 with a program ID.
+            const rom = new Uint8Array(0x4200);
+            const put = (offset, bytes) => rom.set(bytes, offset);
+            put(0x100, [78, 67, 83, 68]);
+            put(0x120, [0x20, 0, 0, 0]);
+            put(0x4100, [78, 67, 67, 72]);
+            put(0x4118, [0x00, 0x5E, 0x05, 0x00, 0x00, 0x00, 0x04, 0x00]);
+            window.__files = {};
+            const FS = {
+                open: () => ({}), close: () => {}, mkdirTree: () => {},
+                read: (stream, out, at, length, position) => out.set(rom.subarray(position, position + length), at),
+                writeFile: (path, data) => { window.__files[path] = data; },
+                unlink: path => { delete window.__files[path]; },
+            };
+            window.__boot = () => window.AzaharCheats.prepare(FS, '/rom.3ds').then(() => 'booted');
+            window.__result = window.__boot();
         });
-        assert.deepStrictEqual(await writeCheat('not a code'), {}, 'A malformed code must not be written');
+        const cheatFile = '/home/web_user/.local/share/azahar-emu/cheats/0004000000055E00.txt';
+        await page.waitForFunction(() => document.getElementById('cheat-menu')?.open);
+        await page.click('#cheat-add');
+        await page.click('#cheat-name');
+        await page.keyboard.type('Money');
+        await page.click('#cheat-code');
+        await page.keyboard.type('08C6A69C 0098967F');
+        await page.click('#cheat-save');
+        await page.click('#cheat-menu .cheat-switch');
+        assert.deepStrictEqual(await page.evaluate(() => window.__files), {}, 'A switch alone must not apply');
+        await page.click('#cheat-activate');
+        assert.strictEqual(await page.evaluate(() => window.__result), 'booted');
+        assert.strictEqual(await page.evaluate(path => window.__files[path], cheatFile),
+            '[Money]\n*citra_enabled\n08C6A69C 0098967F\n');
+        await page.evaluate(() => { window.__result = window.__boot(); });
+        await page.click('#cheat-skip');
+        await page.evaluate(() => window.__result);
+        assert.deepStrictEqual(await page.evaluate(() => window.__files), {}, 'Skipping must remove the cheat file');
 
         console.log('Test 6: gamepad input reaches the game as key events...');
         await page.evaluate(() => {
