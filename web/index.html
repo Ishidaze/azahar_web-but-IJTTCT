@@ -1294,6 +1294,19 @@
                 <progress id="progress" max="100" value="0" hidden></progress>
             </div>
 
+            <div class="card" id="cheat-card" data-widget="cheats">
+                <h2>🧪 Cheat test</h2>
+                <label class="mode-help" style="display:block;margin-bottom:6px;">
+                    <input type="checkbox" id="cheat-enabled"> Use this cheat when a game loads
+                </label>
+                <label for="cheat-title-id" class="mode-help">Title ID (16 digits)</label>
+                <input type="text" id="cheat-title-id" class="renderer-select" maxlength="16" autocomplete="off" spellcheck="false">
+                <label for="cheat-code" class="mode-help">Gateway code, one cheat</label>
+                <textarea id="cheat-code" class="renderer-select" rows="4" spellcheck="false"></textarea>
+                <div id="cheat-status" class="mode-help" aria-live="polite"></div>
+                <div class="mode-help">Experimental. A wrong code can crash the game. In-game saves are not kept after a reload; use save states.</div>
+            </div>
+
             <div class="card" data-widget="controls">
                 <h2>▶ Controls</h2>
                 <button class="btn btn-primary" id="btn-init" disabled>Initialize Emulator</button>
@@ -1665,6 +1678,7 @@
     <script src="azahar_romfs.js"></script>
     <script src="azahar_audio.js"></script>
     <script src="azahar_cpu_jit.js"></script>
+    <script src="azahar_cheats.js"></script>
     <script src="azahar_ui.js"></script>
     <script src="azahar_input.js"></script>
     <script src="azahar_ai_player.js"></script>

@@ -1563,6 +1563,7 @@ void main() { frag_color = vec4(1.0); }`);
             setStatus('Opening game...');
             await yieldToBrowser();
             coreUsed = true;
+            window.AzaharCheats?.apply(wasmModule.FS, log);
             const result = wasmModule.ccall('azahar_load_rom', 'number', ['string'], [romPath]);
             if (result === 0) {
                 romLoaded = true;
