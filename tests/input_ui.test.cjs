@@ -218,6 +218,22 @@ async function runTests() {
         await page.keyboard.press('Enter');
         await page.waitForFunction(() => !document.getElementById('keymap-dialog').open);
 
+        console.log('Test 5g: the cheat test writes the file the core reads...');
+        const writeCheat = code => page.evaluate(text => {
+            document.getElementById('cheat-enabled').checked = true;
+            document.getElementById('cheat-title-id').value = '0004000000055e00';
+            document.getElementById('cheat-code').value = text;
+            const files = {};
+            window.AzaharCheats.apply({ mkdirTree: () => {}, writeFile: (path, data) => { files[path] = data; } });
+            document.getElementById('cheat-enabled').checked = false;
+            return files;
+        }, code);
+        assert.deepStrictEqual(await writeCheat('08C6A69C 0098967F\n'), {
+            '/home/web_user/.local/share/azahar-emu/cheats/0004000000055E00.txt':
+                '[Test cheat]\n*citra_enabled\n08C6A69C 0098967F\n'
+        });
+        assert.deepStrictEqual(await writeCheat('not a code'), {}, 'A malformed code must not be written');
+
         console.log('Test 6: gamepad input reaches the game as key events...');
         await page.evaluate(() => {
             const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));

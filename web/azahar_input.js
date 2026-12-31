@@ -251,6 +251,8 @@
         if (event.isComposing || event.defaultPrevented) return;
         const target = event.target;
         if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+        // The dialog's close event arrives late; check the dialog itself.
+        if (captureControl && !dialogEl?.open) captureControl = null;
         if (captureControl) {
             event.preventDefault();
             event.stopImmediatePropagation();
