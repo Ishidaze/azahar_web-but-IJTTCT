@@ -372,7 +372,7 @@ every 20 seconds. Use **Sync LAN saves** in the Saves panel to transfer changes
 immediately. The newest change to a slot wins, and deleting a slot deletes
 it everywhere. The server stores them in `saves/` (override with `SAVE_DIR`).
 Pages opened from a static host such as GitHub Pages keep saves in that
-browser only. Games' own in-game saves are not persisted yet; use save states.
+browser only. Games' own in-game saves are copied to IndexedDB while playing and restored before the next boot (`web/azahar_game_saves.js`).
 
 On Windows, `launch_chrome_vulkan.bat` starts the local server and opens Chrome
 with the Vulkan ANGLE backend in a separate local profile. This is useful on
