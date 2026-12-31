@@ -1560,9 +1560,9 @@ void main() { frag_color = vec4(1.0); }`);
                 romMounted = true;
             }
 
-            setStatus('Choose cheats in the Cheat Menu...');
+            setStatus('Choose a save slot and cheats...');
+            await window.AzaharGameSaves?.attach(wasmModule.FS, romPath, log);
             await window.AzaharCheats?.prepare(wasmModule.FS, romPath, log);
-            await window.AzaharGameSaves?.attach(wasmModule.FS, log);
             setStatus('Opening game...');
             await yieldToBrowser();
             coreUsed = true;

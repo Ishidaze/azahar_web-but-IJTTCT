@@ -2,7 +2,12 @@
  * Azahar Web — In-game saves (azahar_game_saves.js)
  * The core writes a game's own save data into the in-memory filesystem, which
  * is lost on reload. This keeps a copy in IndexedDB: it is written back before
- * a ROM boots, and updated whenever the files change while playing.
+ * a ROM boots, and updated whenever the files change while playing. Each game
+ * has three save slots, picked before boot, that can be downloaded and imported.
+ *
+ * A stored record is one save root of one slot:
+ *   { path: key, game, slot, root, entries: [{path, data?}], savedAt }
+ * Records written before slots existed have only path (= root) and count as slot 1.
  */
 (function () {
     'use strict';
@@ -11,6 +16,10 @@
     const DATABASE = 'azahar-ingame-saves';
     const STORE = 'saves';
     const CHECK_MS = 2000;
+    const SLOTS = [1, 2, 3];
+    const BACKUP_FORMAT = 'azahar-save-v1';
+    const ROOT_PATTERN = /^[0-9a-f]{32}\/[0-9a-f]{32}\/(title\/[0-9a-f]{8}\/[0-9a-f]{8}\/data|extdata\/[0-9a-f]{8}\/[0-9a-f]{8})$/i;
+    const SAVE_FILE = /^\/00000001\/[^/]+$/;
 
     let FS = null;
     let log = () => {};
@@ -19,6 +28,9 @@
     const lastSeen = new Map();    // save root -> signature at the previous check
     let timer = null;
     let queue = Promise.resolve();
+    let game = '';                 // title ID of the game being played, if known
+    let slot = 1;
+    const loaded = new Map();      // save root -> record key it was restored from
 
     function show(text) {
         const node = document.getElementById('ingame-save-status');
@@ -89,7 +101,11 @@
     }
 
     function persist(root, current) {
-        const record = { path: root, entries: snapshot(root), savedAt: Date.now() };
+        const owner = game || titleOf(root);
+        const record = {
+            path: loaded.get(root) || `${owner}:${slot}:${root}`,
+            game: owner, slot, root, entries: snapshot(root), savedAt: Date.now(),
+        };
         persisted.set(root, current);
         // One write at a time, in the order the snapshots were taken.
         queue = queue.then(async () => {
@@ -99,7 +115,7 @@
                 transaction.oncomplete = resolve;
                 transaction.onerror = transaction.onabort = () => reject(transaction.error);
             });
-            show(`In-game save stored at ${new Date(record.savedAt).toLocaleTimeString()}.`);
+            show(`In-game save stored at ${new Date(record.savedAt).toLocaleTimeString()}${game ? ` (slot ${slot})` : ''}.`);
             log(`In-game save stored (${root.split('/').slice(2).join('/')}).`);
         }).catch(error => {
             persisted.delete(root);   // try again at the next check
@@ -126,10 +142,57 @@
         return dirty;
     }
 
+    function titleOf(root) {
+        const match = /\/title\/([0-9a-f]{8})\/([0-9a-f]{8})\/data$/i.exec(root);
+        return match ? (match[1] + match[2]).toUpperCase() : '';
+    }
+
+    // Whether a pre-slot record belongs to a title: its save data, or the extra
+    // data most titles name after their own ID.
+    function belongs(root, id) {
+        const extra = (parseInt(id.slice(8), 16) >>> 8).toString(16).padStart(8, '0');
+        return titleOf(root) === id || root.toLowerCase().endsWith(`/extdata/00000000/${extra}`);
+    }
+
+    function write(transactionBody) {
+        const transaction = database.transaction(STORE, 'readwrite');
+        transactionBody(transaction.objectStore(STORE));
+        return new Promise((resolve, reject) => {
+            transaction.oncomplete = resolve;
+            transaction.onerror = transaction.onabort = () => reject(transaction.error);
+        });
+    }
+
+    const allRecords = () => request(database.transaction(STORE).objectStore(STORE).getAll());
+
+    // Gives this game's pre-slot records their slot 1 form.
+    async function migrate(id) {
+        const old = (await allRecords()).filter(record => !record.root && belongs(record.path, id));
+        if (!old.length) return;
+        await write(store => {
+            for (const record of old) {
+                store.put({ path: `${id}:1:${record.path}`, game: id, slot: 1, root: record.path,
+                    entries: record.entries, savedAt: record.savedAt });
+                store.delete(record.path);
+            }
+        });
+    }
+
+    const slotRecords = async (id, number) =>
+        (await allRecords()).filter(record => record.game === id && record.slot === number);
+
+    // Writes the chosen slot into the filesystem. With no known title ID,
+    // everything in slot 1 is restored.
     async function restore() {
-        const records = await request(database.transaction(STORE).objectStore(STORE).getAll());
+        const all = await allRecords();
+        // Slot 1 also takes pre-slot extra data kept under an ID that is not
+        // the title's own.
+        const records = game ? all.filter(record => (record.game === game && record.slot === slot) ||
+            (slot === 1 && !record.root && !titleOf(record.path)))
+            : all.filter(record => (record.slot || 1) === 1);
         for (const record of records) {
-            const base = `${SDMC}/${record.path}`;
+            const root = record.root || record.path;
+            const base = `${SDMC}/${root}`;
             FS.mkdirTree(base);
             for (const entry of record.entries) {
                 if (entry.data) {
@@ -139,22 +202,195 @@
                     FS.mkdirTree(`${base}${entry.path}`);
                 }
             }
-            persisted.set(record.path, signature(record.path));
+            loaded.set(root, record.path);
+            persisted.set(root, signature(root));
         }
         return records.length;
     }
 
+    // ── Backup files ─────────────────────────────────────────────────
+    function toBase64(bytes) {
+        let text = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        return btoa(text);
+    }
+
+    const fromBase64 = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+
+    function backup(id, records) {
+        return JSON.stringify({ format: BACKUP_FORMAT, game: id, roots: records.map(record => ({
+            root: record.root, savedAt: record.savedAt,
+            entries: record.entries.map(e => e.data ? { path: e.path, data: toBase64(e.data) } : { path: e.path }),
+        })) });
+    }
+
+    function readBackup(text, id) {
+        const file = JSON.parse(text);
+        if (file.game !== id) throw new Error(`This backup is for game ${file.game}.`);
+        const safe = path => typeof path === 'string' && path.startsWith('/') &&
+            !path.slice(1).split('/').some(part => !part || part === '.' || part === '..');
+        if (!Array.isArray(file.roots) || !file.roots.length ||
+            !file.roots.every(r => ROOT_PATTERN.test(r.root) && Array.isArray(r.entries) && r.entries.every(e => safe(e.path))))
+            throw new Error('This backup file is damaged.');
+        return file.roots.map(r => ({ root: r.root, savedAt: r.savedAt || Date.now(),
+            entries: r.entries.map(e => e.data === undefined ? { path: e.path } : { path: e.path, data: fromBase64(e.data) }) }));
+    }
+
+    // The single save file of a slot (Pokémon's "main"), or null.
+    function mainFile(records) {
+        const data = records.find(record => titleOf(record.root));
+        const files = data?.entries.filter(e => e.data && SAVE_FILE.test(e.path)) || [];
+        return files.length === 1 ? { record: data, entry: files[0] } : null;
+    }
+
+    // Puts a chosen file into a slot: a backup from here, or a bare save file.
+    async function importFile(id, number, file) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const head = new TextDecoder().decode(bytes.subarray(0, 40));
+        const current = await slotRecords(id, number);
+        let records;
+        if (head.includes(BACKUP_FORMAT)) {
+            records = readBackup(new TextDecoder().decode(bytes), id);
+        } else {
+            // A bare file carries no format information, so it goes into an
+            // existing save of this game in place of its file of the same size.
+            let target = mainFile(current);
+            for (const other of SLOTS) target ||= mainFile(await slotRecords(id, other));
+            if (!target) throw new Error('Play this game and save once first, then import the file.');
+            if (bytes.length !== target.entry.data.length)
+                throw new Error(`Wrong size for this game's save (${bytes.length} bytes, expected ${target.entry.data.length}).`);
+            const replaced = { ...target.record, savedAt: Date.now(),
+                entries: target.record.entries.map(e => e === target.entry ? { path: e.path, data: bytes } : e) };
+            records = [...current.filter(r => r.root !== replaced.root), replaced];
+        }
+        await write(store => {
+            for (const record of current) store.delete(record.path);
+            for (const record of records) {
+                store.put({ path: `${id}:${number}:${record.root}`, game: id, slot: number, root: record.root,
+                    entries: record.entries, savedAt: record.savedAt });
+            }
+        });
+    }
+
+    function download(name, data) {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([data]));
+        link.download = name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    }
+
+    // ── Slot picker ──────────────────────────────────────────────────
+    function el(tag, props = {}, ...children) {
+        const node = Object.assign(document.createElement(tag), props);
+        node.append(...children);
+        return node;
+    }
+
+    // Shows the three slots and resolves with the one to play.
+    function pickSlot(id) {
+        const rows = el('ul', { className: 'cheat-list' });
+        const message = el('p', { className: 'cheat-error' });
+        const picker = el('input', { type: 'file', id: 'save-import-file', hidden: true });
+        const dialog = el('dialog', { id: 'save-menu', className: 'cheat-menu' },
+            el('h2', { textContent: 'Save Slots' }),
+            el('p', { className: 'cheat-game', textContent: `Game ${id} · pick the save to play with` }),
+            rows, message, picker);
+        let importInto = 1;
+
+        const action = (label, className, run) => {
+            const button = el('button', { type: 'button', className, textContent: label });
+            button.addEventListener('click', async () => {
+                message.textContent = '';
+                try { await run(); }
+                catch (error) { message.textContent = error.message || String(error); }
+            });
+            return button;
+        };
+
+        return new Promise(resolve => {
+            async function render() {
+                const items = [];
+                for (const number of SLOTS) {
+                    const records = await slotRecords(id, number);
+                    const used = records.length > 0;
+                    const when = used ? new Date(Math.max(...records.map(r => r.savedAt))).toLocaleString() : 'Empty';
+                    const play = action(used ? 'Play' : 'New game', 'cheat-activate save-play', () => {
+                        dialog.close();
+                        dialog.remove();
+                        resolve(number);
+                    });
+                    const buttons = [play, action('Import', 'cheat-add save-import', () => {
+                        importInto = number;
+                        picker.value = '';
+                        picker.click();
+                    })];
+                    if (used) {
+                        buttons.push(action('Backup', 'cheat-add save-backup', () =>
+                            download(`azahar-${id}-slot${number}.azsave.json`, backup(id, records))));
+                        const main = mainFile(records);
+                        if (main) buttons.push(action(`Download "${main.entry.path.split('/').pop()}"`, 'cheat-add save-main',
+                            () => download(main.entry.path.split('/').pop(), main.entry.data)));
+                        buttons.push(action('Delete', 'cheat-add save-delete', async () => {
+                            if (!window.confirm(`Delete the save in slot ${number}? This cannot be undone.`)) return;
+                            await write(store => { for (const r of records) store.delete(r.path); });
+                            await render();
+                        }));
+                    }
+                    const row = el('li', { className: 'save-slot' },
+                        el('strong', { textContent: `Slot ${number}` }), el('span', { textContent: when }),
+                        el('div', { className: 'cheat-actions' }, ...buttons));
+                    row.dataset.slot = number;
+                    items.push(row);
+                }
+                rows.replaceChildren(...items);
+            }
+
+            picker.addEventListener('change', async () => {
+                const file = picker.files[0];
+                if (!file) return;
+                message.textContent = '';
+                try {
+                    if ((await slotRecords(id, importInto)).length &&
+                        !window.confirm(`Replace the save in slot ${importInto}?`)) return;
+                    await importFile(id, importInto, file);
+                    await render();
+                } catch (error) {
+                    message.textContent = `Import failed: ${error.message || error}`;
+                }
+            });
+            // A slot has to be chosen; Escape must not boot the wrong one.
+            dialog.addEventListener('cancel', event => event.preventDefault());
+            for (const type of ['keydown', 'keypress', 'keyup']) {
+                dialog.addEventListener(type, event => event.stopPropagation());
+            }
+            document.body.appendChild(dialog);
+            render().then(() => dialog.showModal(), error => {
+                message.textContent = error.message || String(error);
+                dialog.showModal();
+            });
+        });
+    }
+
     // Called by azahar_ui.js before the core loads a title.
-    async function attach(fileSystem, logger = () => {}) {
+    async function attach(fileSystem, romPath, logger = () => {}) {
         // split.html's consoles would overwrite each other's saves.
         if (document.documentElement.classList.contains('split-seat') || timer) return;
         FS = fileSystem;
         log = logger;
         try {
             database = await openDatabase();
+            game = window.AzaharCheats?.readTitleId(FS, romPath) || '';
+            slot = 1;
+            if (game) {
+                await migrate(game);
+                slot = await pickSlot(game);
+            }
             const count = await restore();
-            show(count ? 'Stored in-game saves restored.' : 'No stored in-game save yet.');
-            log(`In-game saves restored: ${count}.`);
+            show(`${game ? `Save slot ${slot}: ` : ''}${count ? 'stored in-game save restored.' : 'no stored in-game save yet.'}`);
+            log(`In-game saves restored: ${count} (slot ${slot}).`);
         } catch (error) {
             // Never overwrite stored saves that could not be read back.
             database = null;
