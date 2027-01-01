@@ -139,6 +139,8 @@ async function runTests() {
             input.dispatchEvent(new Event('change'));
         });
         await page.waitForFunction(() => document.querySelector('.shelf-name').textContent === 'Counter');
+        // Chromebooks stage picked files into private storage; the shelf's copy is already there.
+        await page.evaluate(() => localStorage.setItem('azahar-rom-staging', '1'));
         await page.reload({ waitUntil: 'domcontentloaded' });
         await page.waitForSelector('.shelf-play');
         await page.waitForFunction(() => document.getElementById('status')?.textContent.includes('Emulator ready'),
@@ -149,6 +151,9 @@ async function runTests() {
         await page.waitForFunction(file => {
             try { return window.Module.FS.readFile(file)[0] >= 1; } catch (_) { return false; }
         }, { timeout: 90000 }, SAVE);
+        assert.strictEqual(await page.evaluate(() => window.AzaharRomFS.isStaged('/rom.elf')), false,
+            'Play must not copy the shelf game a second time');
+        await page.evaluate(() => localStorage.removeItem('azahar-rom-staging'));
         await page.waitForFunction(() => new Promise(resolve => {
             const open = indexedDB.open('azahar-shelf');
             open.onsuccess = () => {
