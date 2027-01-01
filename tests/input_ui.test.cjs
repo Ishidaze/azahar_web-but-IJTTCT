@@ -589,6 +589,8 @@ async function runTests() {
         console.log('Test 15: mobile portrait touch controls wrap over left and right of bottom screen...');
         await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
         await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+        // Let the new layout settle before measuring.
+        await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 500)));
         const mobileLayout = await page.evaluate(() => {
             const canvas = document.getElementById('canvas');
             const left = document.querySelector('.touch-left');

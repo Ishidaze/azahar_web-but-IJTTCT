@@ -883,6 +883,22 @@
         .save-slot { flex-wrap: wrap; justify-content: space-between; border-bottom: 1px solid #333; padding-bottom: 12px; }
         .save-slot span { color: #aaa; font-size: 0.8rem; }
         .save-slot .cheat-actions { width: 100%; flex-wrap: wrap; }
+        #game-shelf { width: 100%; max-width: 1200px; margin: 0 auto 12px; padding: 0 16px; box-sizing: border-box; }
+        #game-shelf[hidden] { display: none; }
+        .shelf-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+        .shelf-header .btn { width: auto; }
+        .shelf-row { display: flex; gap: 16px; overflow-x: auto; padding-bottom: 8px; }
+        .shelf-game { flex: none; width: 150px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+        .shelf-open { background: none; border: 0; padding: 0; color: inherit; text-align: left; cursor: pointer; width: 100%; }
+        .shelf-cover { display: block; width: 100%; aspect-ratio: 198 / 237; object-fit: cover; border-radius: 12px; }
+        .shelf-blank {
+            display: flex; align-items: center; justify-content: center; padding: 8px; box-sizing: border-box;
+            text-align: center; font-weight: 700; background: linear-gradient(160deg, #3b4a6b, #1d2233); color: #fff;
+        }
+        .shelf-name { display: block; margin-top: 6px; font-weight: 700; overflow-wrap: anywhere; }
+        .shelf-detail-cover { width: 150px; margin: 10px 0; }
+        #shelf-details > label { display: block; margin: 12px 0 4px; }
+        #shelf-details h3 { margin: 16px 0 8px; }
         .keymap-tools { display: flex; gap: 8px; margin: 8px 0; }
         .keymap-tools button { width: auto; margin: 0; }
         .keymap-change { width: auto; margin: 0 0 0 8px; padding: 2px 7px; }
@@ -1251,6 +1267,8 @@
         <button type="button" class="btn btn-primary" id="btn-layout-reset" style="margin-top:10px;">↺ Reset to default layout</button>
     </aside>
     <div class="layout-menu-backdrop" id="layout-menu-backdrop" hidden></div>
+
+    <section id="game-shelf" aria-label="My games" hidden></section>
 
     <div class="main-layout">
         <div class="canvas-panel">
@@ -1722,6 +1740,7 @@
     <script src="azahar_fullscreen.js"></script>
     <script src="azahar_touch_controls.js"></script>
     <script src="azahar_library.js"></script>
+    <script src="azahar_shelf.js"></script>
     <script src="azahar_shared_link.js"></script>
     <script src="azahar_netplay.js"></script>
     <script src="azahar_split_seat.js"></script>
