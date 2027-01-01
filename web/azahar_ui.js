@@ -2293,6 +2293,7 @@ void main() { frag_color = vec4(1.0); }`);
     // ── Public API for Shared Library & External Integration ─────
     window.AzaharUI = {
         loadRomBytes,
+        refreshSaveStates: refreshSaveStateList,
         getRomName: () => romName,
         initializeEmulator,
         isInitialized: () => initialized,

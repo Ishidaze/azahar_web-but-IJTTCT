@@ -289,15 +289,17 @@
         return node;
     }
 
-    // Shows the three slots and resolves with the one to play.
-    function pickSlot(id) {
+    async function ensureDatabase() {
+        database ||= await openDatabase();
+    }
+
+    // Draws the three slots of a title into `container`; onPlay gets a number.
+    async function mountSlots(container, id, onPlay) {
+        await ensureDatabase();
+        await migrate(id);
         const rows = el('ul', { className: 'cheat-list' });
         const message = el('p', { className: 'cheat-error' });
         const picker = el('input', { type: 'file', id: 'save-import-file', hidden: true });
-        const dialog = el('dialog', { id: 'save-menu', className: 'cheat-menu' },
-            el('h2', { textContent: 'Save Slots' }),
-            el('p', { className: 'cheat-game', textContent: `Game ${id} · pick the save to play with` }),
-            rows, message, picker);
         let importInto = 1;
 
         const action = (label, className, run) => {
@@ -310,69 +312,88 @@
             return button;
         };
 
-        return new Promise(resolve => {
-            async function render() {
-                const items = [];
-                for (const number of SLOTS) {
-                    const records = await slotRecords(id, number);
-                    const used = records.length > 0;
-                    const when = used ? new Date(Math.max(...records.map(r => r.savedAt))).toLocaleString() : 'Empty';
-                    const play = action(used ? 'Play' : 'New game', 'cheat-activate save-play', () => {
-                        dialog.close();
-                        dialog.remove();
-                        resolve(number);
-                    });
-                    const buttons = [play, action('Import', 'cheat-add save-import', () => {
-                        importInto = number;
-                        picker.value = '';
-                        picker.click();
-                    })];
-                    if (used) {
-                        buttons.push(action('Backup', 'cheat-add save-backup', () =>
-                            download(`azahar-${id}-slot${number}.azsave.json`, backup(id, records))));
-                        const main = mainFile(records);
-                        if (main) buttons.push(action(`Download "${main.entry.path.split('/').pop()}"`, 'cheat-add save-main',
-                            () => download(main.entry.path.split('/').pop(), main.entry.data)));
-                        buttons.push(action('Delete', 'cheat-add save-delete', async () => {
-                            if (!window.confirm(`Delete the save in slot ${number}? This cannot be undone.`)) return;
-                            await write(store => { for (const r of records) store.delete(r.path); });
-                            await render();
-                        }));
-                    }
-                    const row = el('li', { className: 'save-slot' },
-                        el('strong', { textContent: `Slot ${number}` }), el('span', { textContent: when }),
-                        el('div', { className: 'cheat-actions' }, ...buttons));
-                    row.dataset.slot = number;
-                    items.push(row);
+        async function render() {
+            const items = [];
+            for (const number of SLOTS) {
+                const records = await slotRecords(id, number);
+                const used = records.length > 0;
+                const when = used ? new Date(Math.max(...records.map(r => r.savedAt))).toLocaleString() : 'Empty';
+                const play = action(used ? 'Play' : 'New game', 'cheat-activate save-play', () => {
+                    onPlay(number);
+                });
+                // The running game's slot is being written; leave it alone.
+                const busy = timer && game === id && slot === number;
+                const buttons = busy ? [el('span', { textContent: 'In use' })] : [play, action('Import', 'cheat-add save-import', () => {
+                    importInto = number;
+                    picker.value = '';
+                    picker.click();
+                })];
+                if (used && !busy) {
+                    buttons.push(action('Backup', 'cheat-add save-backup', () =>
+                        download(`azahar-${id}-slot${number}.azsave.json`, backup(id, records))));
+                    const main = mainFile(records);
+                    if (main) buttons.push(action(`Download "${main.entry.path.split('/').pop()}"`, 'cheat-add save-main',
+                        () => download(main.entry.path.split('/').pop(), main.entry.data)));
+                    buttons.push(action('Delete', 'cheat-add save-delete', async () => {
+                        if (!window.confirm(`Delete the save in slot ${number}? This cannot be undone.`)) return;
+                        await write(store => { for (const r of records) store.delete(r.path); });
+                        await render();
+                    }));
                 }
-                rows.replaceChildren(...items);
+                const row = el('li', { className: 'save-slot' },
+                    el('strong', { textContent: `Slot ${number}` }), el('span', { textContent: when }),
+                    el('div', { className: 'cheat-actions' }, ...buttons));
+                row.dataset.slot = number;
+                items.push(row);
             }
+            rows.replaceChildren(...items);
+        }
 
-            picker.addEventListener('change', async () => {
-                const file = picker.files[0];
-                if (!file) return;
-                message.textContent = '';
-                try {
-                    if ((await slotRecords(id, importInto)).length &&
-                        !window.confirm(`Replace the save in slot ${importInto}?`)) return;
-                    await importFile(id, importInto, file);
-                    await render();
-                } catch (error) {
-                    message.textContent = `Import failed: ${error.message || error}`;
-                }
-            });
-            // A slot has to be chosen; Escape must not boot the wrong one.
-            dialog.addEventListener('cancel', event => event.preventDefault());
-            for (const type of ['keydown', 'keypress', 'keyup']) {
-                dialog.addEventListener(type, event => event.stopPropagation());
+        picker.addEventListener('change', async () => {
+            const file = picker.files[0];
+            if (!file) return;
+            message.textContent = '';
+            try {
+                if ((await slotRecords(id, importInto)).length &&
+                    !window.confirm(`Replace the save in slot ${importInto}?`)) return;
+                await importFile(id, importInto, file);
+                await render();
+            } catch (error) {
+                message.textContent = `Import failed: ${error.message || error}`;
             }
-            document.body.appendChild(dialog);
-            render().then(() => dialog.showModal(), error => {
-                message.textContent = error.message || String(error);
+        });
+
+        container.replaceChildren(rows, message, picker);
+        await render();
+    }
+
+    // Shows the slot menu before boot and resolves with the one to play.
+    function pickSlot(id) {
+        const body = el('div');
+        const dialog = el('dialog', { id: 'save-menu', className: 'cheat-menu' },
+            el('h2', { textContent: 'Save Slots' }),
+            el('p', { className: 'cheat-game', textContent: `Game ${id} · pick the save to play with` }),
+            body);
+        // A slot has to be chosen; Escape must not boot the wrong one.
+        dialog.addEventListener('cancel', event => event.preventDefault());
+        for (const type of ['keydown', 'keypress', 'keyup']) {
+            dialog.addEventListener(type, event => event.stopPropagation());
+        }
+        document.body.appendChild(dialog);
+        return new Promise(resolve => {
+            const play = number => { dialog.close(); dialog.remove(); resolve(number); };
+            mountSlots(body, id, play).then(() => dialog.showModal(), error => {
+                // attach() has opened the database, so this is unexpected:
+                // offer no slot rather than boot into the wrong one.
+                body.textContent = error.message || String(error);
                 dialog.showModal();
             });
         });
     }
+
+    // The shelf already asked which slot to play.
+    let chosen = null;
+    function preselect(id, number) { chosen = { id, number }; }
 
     // Called by azahar_ui.js before the core loads a title.
     async function attach(fileSystem, romPath, logger = () => {}) {
@@ -386,7 +407,7 @@
             slot = 1;
             if (game) {
                 await migrate(game);
-                slot = await pickSlot(game);
+                slot = chosen?.id === game && SLOTS.includes(chosen.number) ? chosen.number : await pickSlot(game);
             }
             const count = await restore();
             show(`${game ? `Save slot ${slot}: ` : ''}${count ? 'stored in-game save restored.' : 'no stored in-game save yet.'}`);
@@ -407,5 +428,5 @@
         });
     }
 
-    window.AzaharGameSaves = { attach };
+    window.AzaharGameSaves = { attach, mountSlots, preselect };
 })();

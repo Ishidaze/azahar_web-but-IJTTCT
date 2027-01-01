@@ -127,6 +127,73 @@ async function runTests() {
         await play(3);
         assert.deepStrictEqual(await readMain(), [3, 3, 3], 'The imported file is slot 3\'s save');
 
+        console.log('Test 5: a game added to the shelf boots, keeps its details and counts play time...');
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('#game-shelf:not([hidden])');
+        await (await page.$('#shelf-add-file')).uploadFile(ELF);
+        await page.waitForSelector('.shelf-game');
+        await page.click('.shelf-open');
+        await page.waitForSelector('#shelf-details[open]');
+        await page.$eval('#shelf-name', input => {
+            input.value = 'Counter';
+            input.dispatchEvent(new Event('change'));
+        });
+        await page.waitForFunction(() => document.querySelector('.shelf-name').textContent === 'Counter');
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('.shelf-play');
+        await page.waitForFunction(() => document.getElementById('status')?.textContent.includes('Emulator ready'),
+            { timeout: 90000 });
+        await page.click('.shelf-play');
+        await page.waitForFunction(() => document.getElementById('cheat-menu')?.open, { timeout: 30000 });
+        await page.click('#cheat-skip');
+        await page.waitForFunction(file => {
+            try { return window.Module.FS.readFile(file)[0] >= 1; } catch (_) { return false; }
+        }, { timeout: 90000 }, SAVE);
+        await page.waitForFunction(() => new Promise(resolve => {
+            const open = indexedDB.open('azahar-shelf');
+            open.onsuccess = () => {
+                const all = open.result.transaction('games').objectStore('games').getAll();
+                all.onsuccess = () => {
+                    open.result.close();
+                    resolve(all.result[0].name === 'Counter' && all.result[0].playSeconds >= 10);
+                };
+            };
+        }), { timeout: 60000, polling: 1000 });
+
+        console.log('Test 6: details show the save slots, import save states and remove the game...');
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('.shelf-play');
+        const rom = Buffer.alloc(0x4200);
+        rom.write('NCSD', 0x100);
+        rom.writeUInt32LE(0x20, 0x120);
+        rom.write('NCCH', 0x4100);
+        Buffer.from([0x00, 0x5E, 0x05, 0x00, 0x00, 0x00, 0x04, 0x00]).copy(rom, 0x4118);
+        const romFile = path.join(os.tmpdir(), 'Shelf Test (USA).3ds');
+        fs.writeFileSync(romFile, rom);
+        await (await page.$('#shelf-add-file')).uploadFile(romFile);
+        await page.waitForFunction(() => document.querySelectorAll('.shelf-game').length === 2);
+        await page.click('[aria-label="Details for Shelf Test"]');
+        await page.waitForFunction(() => document.querySelectorAll('#shelf-details .save-slot').length === 3 &&
+            document.getElementById('shelf-state-file'));
+        assert.ok(await page.evaluate(() => document.getElementById('shelf-details').textContent.includes(
+            'Game ID: 0004000000055E00')));
+        const state = programLow => {
+            const bytes = Buffer.alloc(512);
+            bytes.write('CST\x1b', 0, 'latin1');
+            bytes.writeUInt32LE(programLow, 4);
+            bytes.writeUInt32LE(0x00040000, 8);
+            const file = path.join(os.tmpdir(), 'azahar-test.cst');
+            fs.writeFileSync(file, bytes);
+            return file;
+        };
+        await (await page.$('#shelf-state-file')).uploadFile(state(0x12345));
+        await page.waitForFunction(() => /for game 0004000000012345/.test(
+            document.getElementById('shelf-details').textContent));
+        await (await page.$('#shelf-state-file')).uploadFile(state(0x55e00));
+        await page.waitForFunction(() => document.getElementById('shelf-details').textContent.includes('State 1'));
+        await page.click('#shelf-details .cheat-skip');
+        await page.waitForFunction(() => document.querySelectorAll('.shelf-game').length === 1);
+
         console.log('--- ALL IN-GAME SAVE TESTS PASSED ---');
     } finally {
         await browser.close();
