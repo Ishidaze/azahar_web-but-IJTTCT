@@ -158,7 +158,9 @@
             if (slot && game.titleId) window.AzaharGameSaves.preselect(game.titleId, slot);
             launched = id;
             section.hidden = true;
-            if (!await ui.loadRomBytes(new File([stored], game.fileName), game.fileName, true)) {
+            // The shelf's copy is already in private storage: do not stage a second one.
+            const rom = window.AzaharRomFS.markStored(new File([stored], game.fileName));
+            if (!await ui.loadRomBytes(rom, game.fileName, true)) {
                 // The status line says why; offer the shelf again.
                 section.hidden = false;
                 launched = '';

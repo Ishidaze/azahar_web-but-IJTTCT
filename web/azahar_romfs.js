@@ -502,5 +502,11 @@
         return Boolean(mounted.get(path)?.staged);
     }
 
-    window.AzaharRomFS = { mount, unmount, isStaged, store, sizeOf };
+    // For a File that already lives in this origin's private storage.
+    function markStored(file) {
+        storeFiles.add(file);
+        return file;
+    }
+
+    window.AzaharRomFS = { mount, unmount, isStaged, markStored, store, sizeOf };
 })();
